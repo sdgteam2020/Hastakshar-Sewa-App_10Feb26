@@ -62,8 +62,7 @@ namespace DGISApp
 
         private async void LoadDataAsync()
         {
-            ChkOcsp.IsChecked = false;
-            ChkOcsp.Foreground = Brushes.Black;
+           
             HelperCert helperCert = new HelperCert();
             var result = await helperCert.CheckSomethingAsync();
             tokenStatus = result.Status;
@@ -74,39 +73,95 @@ namespace DGISApp
             else if (result.Status == "1")
             {
                 CertThumbPrint = result.Remark;
-                CheckOcspDetails();
+                await OCSPDetailsAsync(CertThumbPrint);
+
             }
             else if (result.Status == "2")
+            {
                 CertThumbPrint = result.Remark;
+                await OCSPDetailsAsync(CertThumbPrint);
+            }
 
         }
-        private async void CheckOcspDetails()
+        public async Task<bool> OCSPDetailsAsync(string certThumbPrint)
         {
-            var res = await sv.FetchTokenOCSPDetailsAsync(CertThumbPrint);
-            ocspStatus = res[0].OCSPCheck;
-            if (ocspStatus)
+            try
             {
-                ChkOcsp.Background = Brushes.Green;
-                ChkOcsp.Foreground = Brushes.Green;
+                IService1 service1 = new Service1();
+                var tokenDetailsOcsp = await service1.FetchTokenOCSPDetailsAsync(certThumbPrint);
+                if (tokenDetailsOcsp != null && !tokenDetailsOcsp[0].OCSPCheck)
+                {
+                    ChkOcsp.Background = Brushes.Red;
+                    this.Dispatcher.Invoke(new Action(() => MyMessageBox.ShowDialog(tokenDetailsOcsp[0].OCSPMsg)));
+                    this.Dispatcher.Invoke(new Action(() => DropList.IsEnabled = true));
+                    this.Dispatcher.Invoke(new Action(() => BusyBar.IsBusy = false));
+                    return false;
+                }
+                else if (tokenDetailsOcsp == null)
+                {
+                    ChkOcsp.Background = Brushes.Red;
+                    this.Dispatcher.Invoke(new Action(() => MyMessageBox.ShowDialog("An OCSP URL not reachable!")));
+                    this.Dispatcher.Invoke(new Action(() => DropList.IsEnabled = true));
+                    this.Dispatcher.Invoke(new Action(() => BusyBar.IsBusy = false));
+
+                    return false;
+                }
             }
-            else
+            catch
             {
-                ChkOcsp.Background = Brushes.Red;
-                ChkOcsp.Foreground = Brushes.Red;
+                return false; // If any exception occurs, assume no internet connection
             }
-            ChkOcsp.IsChecked = true;
+            return false;
         }
         private async void ChkOcsp_Click(object sender, RoutedEventArgs e)
         {
-            if (ChkOcsp.IsChecked == true)
-            {
-                LoadDataAsync();
-                // CheckOcspDetails();
-            }
-            else
-            {
-                ChkOcsp.Foreground = Brushes.Black;
-            }
+            
+                try
+                {
+                    if (ChkOcsp.IsChecked == true)
+                    {
+                        bool isConnected = await Helper.HasInternetConnectionAsyncTest();
+                        if (isConnected)
+                        {
+                        //await Task.Delay(10000);
+                            ChkOcsp.Background = Brushes.Green;
+                            IService1 service1 = new Service1();
+                            var tokenDetailsOcsp = await service1.FetchTokenOCSPDetailsAsync(CertThumbPrint);
+                            if (tokenDetailsOcsp != null && !tokenDetailsOcsp[0].OCSPCheck)
+                            {
+                                ChkOcsp.Background = Brushes.Red;
+                                this.Dispatcher.Invoke(new Action(() => MyMessageBox.ShowDialog(tokenDetailsOcsp[0].OCSPMsg)));
+                                this.Dispatcher.Invoke(new Action(() => DropList.IsEnabled = true));
+                                this.Dispatcher.Invoke(new Action(() => BusyBar.IsBusy = false));
+                                return;
+                            }
+                            else if (tokenDetailsOcsp == null)
+                            {
+                                ChkOcsp.Background = Brushes.Red;
+                                this.Dispatcher.Invoke(new Action(() => MyMessageBox.ShowDialog("An OCSP URL not reachable!")));
+                                this.Dispatcher.Invoke(new Action(() => DropList.IsEnabled = true));
+                                this.Dispatcher.Invoke(new Action(() => BusyBar.IsBusy = false));
+                                return;
+
+                            }
+
+                           
+                        }
+                        else
+
+                        {
+                            ChkOcsp.Background = Brushes.Red;
+                            
+                            //MyMessageBox.Show("Pl check you Nw connection and Try Again!");
+                        }
+                    }
+                   
+                }
+                catch (Exception ex)
+                {
+                    //MyMessageBox.ShowDialog(ex.Message, MyMessageBox.Buttons.OK);
+                    ErrorLog.LogErrorToFile(ex);
+                }
         }
 
 
@@ -120,15 +175,7 @@ namespace DGISApp
         {
             try
             {
-                //Check Ocsp
-                if (ChkOcsp.IsChecked == true && ocspStatus == false)
-                {
-                    MyMessageBox.ShowDialog(
-                      "OCSP verification failed.\n\n" +
-                      "Please uncheck the OCSP option and try the digital signature again."
-   );
-                    return;
-                }
+        
                 string email = textRemark.Text;
                 string pattern = @"^[a-zA-Z0-9@, ._\-]+$";
                 if (!Regex.IsMatch(email, pattern) && textRemark.Text != "")
@@ -252,14 +299,7 @@ namespace DGISApp
                 var content = new StringContent(SendJaon, Encoding.UTF8, "application/json");
                 var client = new HttpClient();
 
-                if (ChkOcsp.IsChecked == true)
-                {
-                    CheckOcsp = true;
-                }
-                else
-                {
-                    CheckOcsp = false;
-                }
+                
                 IService1 service1 = new Service1();
                 var apiResponse = await service1.DigitalSignBulkAsync(senddataList, CheckOcsp);
 
@@ -358,7 +398,7 @@ namespace DGISApp
         }
 
 
-        private void onlineDigitalSig(string[] files, int x = 0, int y = 0, int pageNumber = 0)
+        private async void onlineDigitalSig(string[] files, int x = 0, int y = 0, int pageNumber = 0)
         {
             bool CheckCrl = false;
             bool CheckOcsp = false;
@@ -443,23 +483,31 @@ namespace DGISApp
                                 ConfigurationManager.AppSettings["LastSelectedLocation"] = Path.GetDirectoryName(filename);
                             }
 
-                            //if (ChkCrl.IsChecked == true)
-                            //{
-                            //    CheckCrl = true;
-                            //}
-                            if (ChkOcsp.IsChecked == true)
-                            {
-                                CheckOcsp = true;
-                            }
-                            else
-                            {
-                                CheckOcsp = false;
-                            }
+                            
+
 
                             fileName = Path.GetFileNameWithoutExtension(fileforloop);
 
                             BusyBar.IsBusy = true;
+                            IService1 service1 = new Service1();
+                            var tokenDetailsOcsp = await service1.FetchTokenOCSPDetailsAsync(CertThumbPrint);
+                            if (tokenDetailsOcsp != null && !tokenDetailsOcsp[0].OCSPCheck)
+                            {
+                                ChkOcsp.Background = Brushes.Red;
+                                this.Dispatcher.Invoke(new Action(() => MyMessageBox.ShowDialog(tokenDetailsOcsp[0].OCSPMsg)));
+                                this.Dispatcher.Invoke(new Action(() => DropList.IsEnabled = true));
+                                this.Dispatcher.Invoke(new Action(() => BusyBar.IsBusy = false));
+                                return;
+                            }
+                            else if (tokenDetailsOcsp == null)
+                            {
+                                ChkOcsp.Background = Brushes.Red;
+                                this.Dispatcher.Invoke(new Action(() => MyMessageBox.ShowDialog("An OCSP URL not reachable!")));
+                                this.Dispatcher.Invoke(new Action(() => DropList.IsEnabled = true));
+                                this.Dispatcher.Invoke(new Action(() => BusyBar.IsBusy = false));
+                                return;
 
+                            }
                             cancellationTokenSource = new CancellationTokenSource();
                             new Thread(() => SignDocument(DownloadPath, fileforloop, IntPrintPageNo, x, y, custom, CheckOcsp, cancellationTokenSource.Token)).Start();
 
@@ -541,14 +589,7 @@ namespace DGISApp
         {
             listitem.Items.Clear();
             //Check 
-            if (ChkOcsp.IsChecked == true && ocspStatus == false)
-            {
-                MyMessageBox.ShowDialog(
-                  "OCSP verification failed.\n\n" +
-                  "Please uncheck the OCSP option and try the digital signature again."
-);
-                return;
-            }
+           
             string email = textRemark.Text;
             string pattern = @"^[a-zA-Z0-9@, ._\-]+$";
             if (!Regex.IsMatch(email, pattern) && textRemark.Text != "")
@@ -1669,14 +1710,7 @@ namespace DGISApp
 
         private async void btnSelectAnyFile_Click(object sender, RoutedEventArgs e)
         {
-            if (ChkOcsp.IsChecked == true && ocspStatus == false)
-            {
-                MyMessageBox.ShowDialog(
-                  "OCSP verification failed.\n\n" +
-                  "Please uncheck the OCSP option and try the digital signature again."
-);
-                return;
-            }
+            
             //CertificateData certificateData = null;
             //X509Certificate2 cert1 = null;
             //bool isAnyFileSigned = false;
@@ -1719,14 +1753,7 @@ namespace DGISApp
 
         private async void DropListAny_Drop(object sender, DragEventArgs e)
         {
-            if (ChkOcsp.IsChecked == true && ocspStatus == false)
-            {
-                MyMessageBox.ShowDialog(
-                  "OCSP verification failed.\n\n" +
-                  "Please uncheck the OCSP option and try the digital signature again."
-);
-                return;
-            }
+            
             //CertificateData certificateData = null;
             //X509Certificate2 cert1 = null;
             //bool isAnyFileSigned = false;

@@ -17,9 +17,13 @@ namespace SignService
         //Old API
 
         [OperationContract]
-        [WebInvoke(Method = "POST", UriTemplate = "/SignXml", BodyStyle = WebMessageBodyStyle.Bare, RequestFormat = WebMessageFormat.Xml, ResponseFormat = WebMessageFormat.Xml)]
-
-        Task<XmlElement> SignXml(XmlElement data);
+        [WebInvoke(
+        Method = "POST",
+        UriTemplate = "/SignXml?IsOCSPCheck={IsOCSPCheck}",
+        BodyStyle = WebMessageBodyStyle.Bare,
+        RequestFormat = WebMessageFormat.Xml,
+        ResponseFormat = WebMessageFormat.Xml)]
+        Task<XmlElement> SignXml(XmlElement data, string IsOCSPCheck = null);
 
         [OperationContract]
         [WebInvoke(Method = "POST", UriTemplate = "/VerifySignXml", BodyStyle = WebMessageBodyStyle.Bare, RequestFormat = WebMessageFormat.Xml, ResponseFormat = WebMessageFormat.Json)]
@@ -256,6 +260,8 @@ namespace SignService
         public string CustomText { get; set; }
         [DataMember]
         public string Publickey { get; set; }
+        [DataMember]
+        public bool IsOCSPCheck { get; set; } = true;
     }
     public class AsymmetricEncryptionData
     {

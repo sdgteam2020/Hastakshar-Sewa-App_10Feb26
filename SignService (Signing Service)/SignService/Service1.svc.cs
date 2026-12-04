@@ -52,10 +52,26 @@ namespace SignService
             return string.Format("You entered: 0");
         }
 
-        public async Task<XmlElement> SignXml(XmlElement value)
+        public async Task<XmlElement> SignXml(XmlElement value, string IsOCSPCheck)
         {
             try
             {
+                bool ocspCheck = true;
+
+                if (!string.IsNullOrWhiteSpace(IsOCSPCheck))
+                {
+                    if (!bool.TryParse(IsOCSPCheck, out ocspCheck))
+                    {
+
+                        string message = "IsOCSPCheck must be true or false.";
+                        XmlDocument xml = new XmlDocument();
+                        xml.LoadXml("<Root>" + message + "</Root>");
+                        return xml.DocumentElement;
+                    }
+                }
+
+
+
                 X509Certificate2Collection fcollection = await Helper.GetCertificates();
 
                 if (fcollection.Count == 0)
@@ -78,6 +94,35 @@ namespace SignService
                         cert1 = X509Certificate2UI.SelectFromCollection(fcollection, "Caption", "Message", X509SelectionFlag.SingleSelection)[0];
                     }
                     X509Certificate2 certificate = cert1;
+                    if (DateTime.Now > cert1.NotAfter)
+                    {
+
+                        string message = "Token Expired !";
+                        XmlDocument xml = new XmlDocument();
+                        xml.LoadXml("<Root>" + message + "</Root>");
+                        return xml.DocumentElement;
+                    }
+                    if (ocspCheck)
+                    {
+                        var tokenDetailsOcsp = await FetchTokenOCSPDetailsAsync(cert1.Thumbprint);
+                        if (tokenDetailsOcsp != null && !tokenDetailsOcsp[0].OCSPCheck)
+                        {
+
+                            string message = tokenDetailsOcsp[0].OCSPMsg;
+                            XmlDocument xml = new XmlDocument();
+                            xml.LoadXml("<Root>" + message + "</Root>");
+                            return xml.DocumentElement;
+                        }
+                        else if (tokenDetailsOcsp == null)
+                        {
+
+                            string message = "An OCSP URL not reachable";
+                            XmlDocument xml = new XmlDocument();
+                            xml.LoadXml("<Root>" + message + "</Root>");
+                            return xml.DocumentElement;
+                        }
+
+                    }
 
 
                     string result = "Success";
@@ -675,10 +720,6 @@ namespace SignService
                             tokenDetailsOcspDTOs.Add(tokenDetailsOcspDTO);
                         }
                     }
-
-
-
-
 
                     var (ValidateCertificateAsyncOutput, validationMsg, OCSPMsg, OCSPValid) = await ValidateCertificate.ValidateCert.ValidateCertificateOCSPAsync(cert1);
 
@@ -1697,10 +1738,29 @@ namespace SignService
                 int Yaxis = reqData.First().YCoordinate;
                 string pathss = reqData.First().pdfpath;
                 string CustomText = reqData.First().CustomText;
+                bool IsOCSPCheck = reqData.First().IsOCSPCheck;
                 ServicePointManager.ServerCertificateValidationCallback = (sender, certificate, chain, sslPolicyErrors) => true;
                 System.Net.ServicePointManager.SecurityProtocol = System.Net.SecurityProtocolType.Tls12;
                 WebClient client = new WebClient();
                 byte[] pdfBytes = client.DownloadData(pathss);
+
+                if (IsOCSPCheck)
+                {
+                    var tokenDetailsOcsp = await FetchTokenOCSPDetailsAsync(selectedCertificate.Thumbprint);
+                    if (tokenDetailsOcsp != null && !tokenDetailsOcsp[0].OCSPCheck)
+                    {
+                        ResponseMsg.Message = tokenDetailsOcsp[0].OCSPMsg;
+                        ResponseMsg.Valid = false;
+                        return ResponseMsg;
+                    }
+                    else if (tokenDetailsOcsp == null)
+                    {
+                        ResponseMsg.Message = "An OCSP URL not reachable";
+                        ResponseMsg.Valid = false;
+                        return ResponseMsg;
+                    }
+
+                }
 
 
                 saveDigitalSignInfo.SignedDateTime = DateTime.Now.ToString("dd-MMM-yyyy HH:mm:ss");
