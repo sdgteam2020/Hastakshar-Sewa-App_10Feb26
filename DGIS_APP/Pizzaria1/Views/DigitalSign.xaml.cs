@@ -106,6 +106,11 @@ namespace DGISApp
 
                     return false;
                 }
+                else if (tokenDetailsOcsp[0].OCSPCheck)
+                {
+                    ChkOcsp.Background = Brushes.Green;
+
+                }
             }
             catch
             {
@@ -143,10 +148,15 @@ namespace DGISApp
                                 this.Dispatcher.Invoke(new Action(() => BusyBar.IsBusy = false));
                                 return;
 
-                            }
-
-                           
                         }
+                        else if(tokenDetailsOcsp[0].OCSPCheck)
+                        {
+                            ChkOcsp.Background = Brushes.Green;
+
+                        }
+                            
+
+                    }
                         else
 
                         {
@@ -506,6 +516,11 @@ namespace DGISApp
                                 this.Dispatcher.Invoke(new Action(() => DropList.IsEnabled = true));
                                 this.Dispatcher.Invoke(new Action(() => BusyBar.IsBusy = false));
                                 return;
+
+                            }
+                            else if (tokenDetailsOcsp[0].OCSPCheck)
+                            {
+                                ChkOcsp.Background = Brushes.Green;
 
                             }
                             cancellationTokenSource = new CancellationTokenSource();
