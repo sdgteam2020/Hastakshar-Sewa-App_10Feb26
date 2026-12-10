@@ -1,8 +1,8 @@
 ﻿using SignService.HttpClients;
 using System;
 using System.IO;
-using System.Net;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -10,111 +10,301 @@ namespace SignService
 {
     public class ErrorLog
     {
-        public static void LogErrorToFile(Exception ex, string error = "", bool isLocalError = false)
+        private static readonly object FileLock = new object();
+
+        // Prevent recursive API error logging
+        private static readonly AsyncLocal<bool> IsSendingLog = new AsyncLocal<bool>();
+
+        private const string LogApiEndpoint =  "api/ClientLogs/SaveClientLogs";
+        // Prevent logging the same exception multiple times
+        private static readonly object ExceptionLock = new object();
+
+        private static readonly ConditionalWeakTable<Exception, object>
+            LoggedExceptions = new ConditionalWeakTable<Exception, object>();
+
+        // Allow only one logging API request at a time
+        private static readonly SemaphoreSlim ApiLock = new SemaphoreSlim(1, 1);
+
+        // API retry cooldown
+        private static DateTime NextApiAttempt = DateTime.MinValue;
+
+        private static readonly TimeSpan ApiCooldown = TimeSpan.FromSeconds(60);
+
+        public static void LogErrorToFile( Exception ex, string error = "", bool isLocalError = false)
         {
-            string hostName = Dns.GetHostName();
+            // Prevent recursive logging
+            if (IsSendingLog.Value)
+                return;
 
-            IPAddress[] a = Dns.GetHostEntry(hostName).AddressList;
+            // Prevent duplicate exception logging
+            if (IsDuplicateException(ex))
+                return;
 
-            string errorMessage = $"****************************************************************************************************************\n ";
-            string ip = Service1.GetClientIpAddressSafe();
-            errorMessage += "IP Address:-" + ip;
-            errorMessage += "\n Operating System: " + Environment.OSVersion;
-            errorMessage += "\n 64-bit OS: " + Environment.Is64BitOperatingSystem;
-            errorMessage += "\n Machine Name: " + Environment.MachineName;
-            errorMessage += "\n System Directory: " + Environment.SystemDirectory;
-            errorMessage += "\n User Name: " + Environment.UserName;
-            if (ex != null)
-                errorMessage += $"[{DateTime.Now}] \n Exception: {ex.Message}\n Stack Trace: {ex.StackTrace}";
-            else
-                errorMessage += $"[{DateTime.Now}] \n Error: {error}";
-            errorMessage += "\n*********************************************************************************************************************\n";
-            try
+            string ip = GetSafeIpAddress();
+
+            // Local logging only
+            if (isLocalError || ex == null)
             {
-                string path = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-                string Appfolder = Path.Combine(path, "DGIS");
-                Directory.CreateDirectory(Appfolder);
-                string filePath = Path.Combine(Appfolder, "ErrorLog.txt");
-
-                File.AppendAllText(filePath, errorMessage);
-            }
-            catch (Exception fileEx)
-            {
-                Console.WriteLine($"Failed to write to log file: {fileEx.Message}");
+                WriteLocalLog(ip, ex, error);
+                return;
             }
 
-            try
-            {
-                if (!isLocalError && ex != null)
-                    SendLogToApi(ip, ex, error);
-            }
-            catch
-            {
-
-            }
+            // Send error to API
+            SendLogToApi(ip, ex, error);
         }
 
-        private const int TimeoutSeconds = 5;
+        // =====================================================
+        // SEND ERROR LOG TO API
+        // =====================================================
 
-
-        public static void SendLogToApi(string ip, dynamic ex, string extra)
+        public static void SendLogToApi(
+            string ip,
+            Exception ex,
+            string extra)
         {
-            _ = Task.Run(() => SendLogToApiAsync(ip, ex, extra, CancellationToken.None));
-        }
+            if (IsSendingLog.Value)
+                return;
 
+            _ = Task.Run(() => SendLogToApiAsync(
+                ip,
+                ex,
+                extra,
+                CancellationToken.None));
+        }
 
         public static async Task SendLogToApiAsync(
             string ip,
-            dynamic ex1,
+            Exception ex,
             string extra,
             CancellationToken ct)
         {
+            if (IsSendingLog.Value)
+                return;
+
+            IsSendingLog.Value = true;
+
             try
             {
-                var payload = BuildPayload(ip, ex1, extra);
+                ct.ThrowIfCancellationRequested();
+
+                var payload = BuildPayload(ip, ex, extra);
+
                 await new ApiClient().PostRequestAsync<string>(
-                    "api/ClientLogs/SaveClientLogs",
+                    LogApiEndpoint,
                     payload
                 );
             }
-            catch (Exception ex)
+            catch (Exception apiEx)
             {
-                LogErrorToFile(ex, "Excepction During the SaveClientLogs", true);
+                // IMPORTANT:
+                // Write directly to TXT file.
+                // Do not call LogErrorToFile() again.
+
+                string failureDetails =
+                    $"Original Error: {extra}" +
+                    $"\nAPI Status: Failed" +
+                    $"\nAPI Endpoint: {LogApiEndpoint}" +
+                    $"\nAPI Exception: {apiEx}";
+
+                WriteLocalLog(ip, ex, failureDetails);
+            }
+            finally
+            {
+                IsSendingLog.Value = false;
             }
         }
 
-        private static object BuildPayload(string ip, dynamic ex, string extra)
+        // =====================================================
+        // WRITE ERROR TO LOCAL TXT FILE ONLY
+        // =====================================================
+
+        private static void WriteLocalLog(
+            string ip,
+            Exception ex,
+            string error = "")
         {
-            string appName = "HastaksharSewa";
-            string appVersion = GetAppVersion();
+            try
+            {
+                string errorMessage =
+                    "\n=========================================";
+
+                errorMessage +=
+                    $"\nDate Time: {DateTime.Now:dd-MM-yyyy HH:mm:ss}";
+
+                errorMessage +=
+                    $"\nApplication: HastaksharSewa";
+
+                errorMessage +=
+                    $"\nApplication Version: {GetAppVersion()}";
+
+                errorMessage +=
+                    $"\nIP Address: {ip}";
+
+                errorMessage +=
+                    $"\nOperating System: {Environment.OSVersion}";
+
+                errorMessage +=
+                    $"\n64-bit OS: {Environment.Is64BitOperatingSystem}";
+
+                errorMessage +=
+                    $"\nMachine Name: {Environment.MachineName}";
+
+                errorMessage +=
+                    $"\nSystem Directory: {Environment.SystemDirectory}";
+
+                errorMessage +=
+                    $"\nUser Name: {Environment.UserName}";
+
+                if (ex != null)
+                {
+                    errorMessage +=
+                        $"\nException: {ex.Message}";
+
+                    errorMessage +=
+                        $"\nStack Trace: {ex.StackTrace}";
+
+                    errorMessage +=
+                        $"\nException Details: {ex}";
+                }
+
+                if (!string.IsNullOrWhiteSpace(error))
+                {
+                    errorMessage +=
+                        $"\nAdditional Details: {error}";
+                }
+
+                errorMessage +=
+                    "\n=========================================\n";
+
+                string path = Environment.GetFolderPath(
+                    Environment.SpecialFolder.ApplicationData);
+
+                string appFolder = Path.Combine(path, "DGIS");
+
+                string filePath = Path.Combine(
+                    appFolder,
+                    "ErrorLog.txt");
+
+                lock (FileLock)
+                {
+                    Directory.CreateDirectory(appFolder);
+
+                    File.AppendAllText(
+                        filePath,
+                        errorMessage);
+                }
+            }
+            catch (Exception fileEx)
+            {
+                // Never call the error logger from here.
+                Console.WriteLine(
+                    $"Failed to write local log: {fileEx.Message}");
+            }
+        }
+
+        // =====================================================
+        // BUILD API PAYLOAD
+        // =====================================================
+
+        private static object BuildPayload(
+            string ip,
+            Exception ex,
+            string extra)
+        {
             string errMsg = string.Empty;
 
-            errMsg += $"\n Exception: {ex?.Message ?? "No exception message"}\n Stack Trace: {ex?.StackTrace ?? "No stack trace"} \n Extra: {extra}";
-            errMsg += $"\n Operating System: {Environment.OSVersion}";
-            errMsg += $"\n 64-bit OS: {Environment.Is64BitOperatingSystem}";
-            errMsg += $"\n Machine Name: {Environment.MachineName}";
-            errMsg += $"\n System Directory: {Environment.SystemDirectory}";
-            errMsg += $"\n User Name: {Environment.UserName}";
+            errMsg +=
+                $"\nException: {ex?.Message ?? "No exception message"}";
+
+            errMsg +=
+                $"\nStack Trace: {ex?.StackTrace ?? "No stack trace"}";
+
+            errMsg +=
+                $"\nExtra: {extra}";
+
+            errMsg +=
+                $"\nOperating System: {Environment.OSVersion}";
+
+            errMsg +=
+                $"\n64-bit OS: {Environment.Is64BitOperatingSystem}";
+
+            errMsg +=
+                $"\nMachine Name: {Environment.MachineName}";
+
+            errMsg +=
+                $"\nSystem Directory: {Environment.SystemDirectory}";
+
+            errMsg +=
+                $"\nUser Name: {Environment.UserName}";
+
             return new
             {
                 ipAddress = ip,
                 machineName = Environment.MachineName,
                 errorMessage = errMsg,
-                appName,
-                appVersion                
+                appName = "HastaksharSewa",
+                appVersion = GetAppVersion()
             };
         }
+
+        // =====================================================
+        // GET IP ADDRESS SAFELY
+        // =====================================================
+
+        private static string GetSafeIpAddress()
+        {
+            try
+            {
+                return Service1.GetClientIpAddressSafe()
+                       ?? "Unknown";
+            }
+            catch
+            {
+                return "Unknown";
+            }
+        }
+
+        // =====================================================
+        // GET APPLICATION VERSION
+        // =====================================================
 
         private static string GetAppVersion()
         {
             try
             {
-                var asm = Assembly.GetEntryAssembly() ?? Assembly.GetExecutingAssembly();
-                var v = asm.GetName().Version;
-                return v != null ? v.ToString() : "NA";
+                return Assembly.GetEntryAssembly()?
+                           .GetName().Version?.ToString()
+                       ?? typeof(ErrorLog).Assembly
+                           .GetName().Version?.ToString()
+                       ?? "Unknown";
             }
-            catch { return "NA"; }
+            catch
+            {
+                return "Unknown";
+            }
         }
 
+        private static bool IsDuplicateException(Exception ex)
+        {
+            if (ex == null)
+                return false;
+
+            Exception rootException = ex.GetBaseException();
+
+            lock (ExceptionLock)
+            {
+                object value;
+
+                if (LoggedExceptions.TryGetValue(
+                    rootException, out value))
+                {
+                    return true;
+                }
+
+                LoggedExceptions.Add(rootException, new object());
+
+                return false;
+            }
+        }
     }
 }

@@ -188,13 +188,7 @@ namespace SignService.Security
             catch (TaskCanceledException ex)
                 when (!ct.IsCancellationRequested)
             {
-                ErrorLog.LogErrorToFile(
-                    ex,
-                    "DEVICE-JWT TOKEN HTTP TIMEOUT\n" +
-                    $"BaseAddress={_httpClient.BaseAddress}\n" +
-                    $"RequestUri={url}\n" +
-                    "Method=POST\n" +
-                    $"HttpClientTimeout={_httpClient.Timeout}\n");
+               
 
                 throw new TimeoutException(
                     $"Device token request timed out after " +
@@ -204,32 +198,17 @@ namespace SignService.Security
             catch (OperationCanceledException ex)
                 when (ct.IsCancellationRequested)
             {
-                ErrorLog.LogErrorToFile(
-                    ex,
-                    "DEVICE-JWT TOKEN REQUEST CANCELLED\n" +
-                    $"RequestUri={url}\n");
-
+                
                 throw;
             }
             catch (HttpRequestException ex)
-            {
-                ErrorLog.LogErrorToFile(
-                    ex,
-                    "DEVICE-JWT HTTP FAILED\n" +
-                    $"BaseAddress={_httpClient.BaseAddress}\n" +
-                    $"RequestUri={url}\n" +
-                    "Method=POST\n" +
-                    "ContentType=application/json\n");
+            {              
 
                 throw;
             }
             catch (Exception ex)
             {
-                ErrorLog.LogErrorToFile(
-                    ex,
-                    "DEVICE-JWT UNEXPECTED ERROR\n" +
-                    $"BaseAddress={_httpClient.BaseAddress}\n" +
-                    $"RequestUri={url}\n");
+               
 
                 throw;
             }

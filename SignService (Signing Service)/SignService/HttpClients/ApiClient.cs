@@ -55,26 +55,17 @@ namespace SignService.HttpClients
             }
             catch (OperationCanceledException ex)
             {
-                ErrorLog.LogErrorToFile(
-                    ex,
-                    $"API request cancelled. Endpoint={endpoint}");
-
+                
                 throw;
             }
             catch (HttpRequestException ex)
             {
-                ErrorLog.LogErrorToFile(
-                    ex,
-                    $"API HTTP request failed. Endpoint={endpoint}");
-
+               
                 throw;
             }
             catch (Exception ex)
             {
-                ErrorLog.LogErrorToFile(
-                    ex,
-                    $"API request failed. Endpoint={endpoint}");
-
+                
                 throw;
             }
         }
